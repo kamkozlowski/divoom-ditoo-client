@@ -1,0 +1,58 @@
+{
+  "name": "@kamkozlowski/divoom-ditoo-client",
+  "version": "0.3.0",
+  "description": "Node/TypeScript BLE client for Divoom Ditoo on macOS (controls, media upload, full iOS init)",
+  "license": "MIT",
+  "author": "Kamil Kozłowski",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "PROTOCOL.md",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "test": "tsx --test test/**/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "divoom",
+    "ditoo",
+    "ble",
+    "bluetooth",
+    "noble",
+    "macos",
+    "led",
+    "pixel"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kamkozlowski/divoom-ditoo-client.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kamkozlowski/divoom-ditoo-client/issues"
+  },
+  "homepage": "https://github.com/kamkozlowski/divoom-ditoo-client#readme",
+  "dependencies": {
+    "@abandonware/noble": "^1.9.2-26"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

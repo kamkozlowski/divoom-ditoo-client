@@ -45,6 +45,7 @@ Examples:
 
 - `node examples/brightness.mjs` — brightness smoke
 - `node examples/image.mjs` — solid image + short text (after `npm run build`)
+- `node examples/init-full.mjs` — full iOS-verbatim init (`initMode: "full"`)
 
 ## What works today
 

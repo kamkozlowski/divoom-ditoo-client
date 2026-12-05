@@ -22,7 +22,12 @@ On macOS, grant **Bluetooth** permission to the process that runs Node (Terminal
 ## Quick start
 
 ```ts
-import { DitooClient, solidFrame, frameFromPng } from "@kamkozlowski/divoom-ditoo-client";
+import {
+  DitooClient,
+  solidFrame,
+  frameFromPng,
+  framesFromGif,
+} from "@kamkozlowski/divoom-ditoo-client";
 
 const devices = await DitooClient.discover({ timeoutMs: 8000 });
 const client = new DitooClient();
@@ -31,6 +36,8 @@ await client.connect(devices[0].id); // minimal SetUTC + keystone (Ditoo default
 await client.setBrightness(40);
 await client.staticImage(solidFrame(255, 0, 128)); // 16×16 magenta
 await client.staticImage(frameFromPng("./icon.png")); // PNG → 16×16
+const anim = framesFromGif("./clip.gif");
+await client.uploadAnimationFromFrames(0, anim.frames, { frameTimeMs: anim.frameTimeMs });
 await client.displayText("HI");                    // rasterized → 0x44
 await client.disconnect();
 ```
@@ -51,12 +58,15 @@ npx ditoo list
 npx ditoo brightness 40
 npx ditoo image ./icon.png
 npx ditoo image ./icon.png --brightness 60 --init full --device Ditoo
+npx ditoo anim examples/test-anim.gif --brightness 40 --device Ditoo
+npx ditoo anim ./frames/ --delay 120
 ```
 
 - Multiple devices → interactive pick (or pass `--device <id|name>`)
 - Connect commands stop the BLE scan as soon as a device is found (`stopOnFirst`); `list` still waits the full `--timeout`
 - `connect` reuses the peripheral from `discover` (no second scan). Minimal init still pauses ~1s after SetUTC (protocol)
-- PNG is nearest-neighbor scaled to 16×16; alpha composites over black
+- PNG / GIF frames are nearest-neighbor scaled to 16×16; alpha composites over black
+- `anim` accepts a `.gif` or a directory of PNGs (streamed `0x8b` playback). If nothing plays, retry with `--init full`
 
 Examples (smoke scripts):
 
@@ -77,6 +87,7 @@ Examples (smoke scripts):
 | Lighting / clock / startup channel / play slot | Packet builders + client methods |
 | Static image (`0x44` + `bd 31` / `9f` preamble) | Implemented (Orion protocol; unit-tested) |
 | PNG → 16×16 (`frameFromPng` + `ditoo` CLI) | Implemented |
+| GIF / PNG-sequence → animation (`framesFromGif` / `ditoo anim`) | Implemented (streamed `0x8b`; unit-tested) |
 | Animation upload (`0x8b` announce / chunks / commit + AA frames) | Implemented (**streamed playback**; unit-tested) |
 | Persistent boot channel (`0x8a`) | Implemented (Orion-validated opcode; not hardware-smoked here) |
 | Text display | Rasterize → image/animation (no native BLE text opcode cited) |

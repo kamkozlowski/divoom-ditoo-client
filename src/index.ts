@@ -29,6 +29,16 @@ export type { Rgb } from "./image.js";
 export { frameFromPng } from "./png.js";
 export type { FrameFromPngOptions } from "./png.js";
 
+export { framesFromGif, framesFromPngSequence } from "./gif.js";
+export type {
+  AnimationFrames,
+  FramesFromGifOptions,
+  FramesFromPngSequenceOptions,
+} from "./gif.js";
+
+export { FRAME_SIZE, blendOverBg, rgbaToFrame16 } from "./resample.js";
+export type { ResampleOptions } from "./resample.js";
+
 export {
   DEFAULT_CHUNK_PAYLOAD_SIZE,
   INNER_STREAM_PREFIX,

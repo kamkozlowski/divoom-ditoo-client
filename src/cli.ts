@@ -5,23 +5,29 @@
  *   ditoo list
  *   ditoo brightness 40
  *   ditoo image ./icon.png --brightness 60 --init full
+ *   ditoo anim ./clip.gif --delay 120
  */
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { statSync } from "node:fs";
 import { DitooClient, type DiscoveredDevice, type InitMode } from "./index.js";
 import { frameFromPng } from "./png.js";
+import { framesFromGif, framesFromPngSequence } from "./gif.js";
 
 type GlobalOpts = {
   device?: string;
   timeoutMs: number;
   initMode: InitMode;
   brightness?: number;
+  delayMs?: number;
+  slot: number;
 };
 
 type ParsedArgs =
   | { command: "list"; opts: GlobalOpts }
   | { command: "brightness"; value: number; opts: GlobalOpts }
   | { command: "image"; path: string; opts: GlobalOpts }
+  | { command: "anim"; path: string; opts: GlobalOpts }
   | { command: "help" };
 
 function printUsage(): void {
@@ -29,12 +35,15 @@ function printUsage(): void {
   ditoo list [--timeout <ms>]
   ditoo brightness <0-100> [--device <id|name>] [--timeout <ms>] [--init minimal|full]
   ditoo image <file.png> [--device <id|name>] [--brightness <0-100>] [--timeout <ms>] [--init minimal|full]
+  ditoo anim <file.gif|png-dir> [--device <id|name>] [--brightness <0-100>] [--delay <ms>] [--slot <n>] [--timeout <ms>] [--init minimal|full]
 
 Options:
   --device <id|name>   Device id or name substring
   --timeout <ms>       Max BLE scan time (default 8000; connect cmds stop early)
-  --init minimal|full  Session init mode (default minimal)
-  --brightness <n>     Also set brightness (image command)
+  --init minimal|full  Session init mode (default minimal; use full if anim fails)
+  --brightness <n>     Also set brightness (image/anim)
+  --delay <ms>         Override per-frame delay (anim)
+  --slot <n>           Animation upload slot (default 0)
 `);
 }
 
@@ -53,7 +62,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 
   const command = argv[0]!;
   const rest = argv.slice(1);
-  const opts: GlobalOpts = { timeoutMs: 8000, initMode: "minimal" };
+  const opts: GlobalOpts = { timeoutMs: 8000, initMode: "minimal", slot: 0 };
   const positionals: string[] = [];
 
   for (let i = 0; i < rest.length; i++) {
@@ -74,6 +83,12 @@ function parseArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--brightness") {
       opts.brightness = Number(takeValue(rest, i, arg));
       i += 1;
+    } else if (arg === "--delay") {
+      opts.delayMs = Number(takeValue(rest, i, arg));
+      i += 1;
+    } else if (arg === "--slot") {
+      opts.slot = Number(takeValue(rest, i, arg));
+      i += 1;
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
@@ -86,6 +101,12 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
   if (opts.brightness !== undefined) {
     assertBrightness(opts.brightness);
+  }
+  if (opts.delayMs !== undefined && (!Number.isFinite(opts.delayMs) || opts.delayMs < 0)) {
+    throw new Error(`Invalid --delay: ${opts.delayMs}`);
+  }
+  if (!Number.isInteger(opts.slot) || opts.slot < 0 || opts.slot > 255) {
+    throw new Error(`Invalid --slot: ${opts.slot}`);
   }
 
   if (command === "list") {
@@ -109,6 +130,13 @@ function parseArgs(argv: string[]): ParsedArgs {
       throw new Error("image requires a single PNG path");
     }
     return { command: "image", path: positionals[0]!, opts };
+  }
+
+  if (command === "anim") {
+    if (positionals.length !== 1) {
+      throw new Error("anim requires a GIF path or PNG directory");
+    }
+    return { command: "anim", path: positionals[0]!, opts };
   }
 
   throw new Error(`Unknown command: ${command}`);
@@ -199,6 +227,19 @@ async function withClient(
   }
 }
 
+function loadAnimation(path: string, delayMs: number | undefined) {
+  const st = statSync(path);
+  if (st.isDirectory()) {
+    const seqOpts = delayMs !== undefined ? { frameTimeMs: delayMs } : {};
+    return framesFromPngSequence(path, seqOpts);
+  }
+  if (path.toLowerCase().endsWith(".gif")) {
+    const gifOpts = delayMs !== undefined ? { frameTimeMs: delayMs } : {};
+    return framesFromGif(path, gifOpts);
+  }
+  throw new Error(`anim expects a .gif file or a directory of PNGs, got: ${path}`);
+}
+
 async function main(): Promise<void> {
   const parsed = parseArgs(process.argv.slice(2));
 
@@ -229,14 +270,29 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (parsed.command === "image") {
+    await withClient(parsed.opts, async (client) => {
+      if (parsed.opts.brightness !== undefined) {
+        await client.setBrightness(parsed.opts.brightness);
+        console.log(`Brightness set to ${parsed.opts.brightness}.`);
+      }
+      const pixels = frameFromPng(parsed.path);
+      await client.staticImage(pixels);
+      console.log(`Sent image ${parsed.path} (16×16).`);
+    });
+    return;
+  }
+
   await withClient(parsed.opts, async (client) => {
     if (parsed.opts.brightness !== undefined) {
       await client.setBrightness(parsed.opts.brightness);
       console.log(`Brightness set to ${parsed.opts.brightness}.`);
     }
-    const pixels = frameFromPng(parsed.path);
-    await client.staticImage(pixels);
-    console.log(`Sent image ${parsed.path} (16×16).`);
+    const { frames, frameTimeMs } = loadAnimation(parsed.path, parsed.opts.delayMs);
+    await client.uploadAnimationFromFrames(parsed.opts.slot, frames, { frameTimeMs });
+    console.log(
+      `Sent animation ${parsed.path} (${frames.length} frames, slot=${parsed.opts.slot}).`,
+    );
   });
 }
 

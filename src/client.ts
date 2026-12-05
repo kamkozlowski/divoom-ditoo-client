@@ -31,10 +31,20 @@ export interface DiscoveredDevice {
 }
 
 export interface DiscoverOptions {
-  /** Scan duration in milliseconds (default 8000). */
+  /** Max scan duration in milliseconds (default 8000). */
   timeoutMs?: number;
   /** Extra name substrings to accept (case-insensitive). */
   nameHints?: string[];
+  /**
+   * Stop scanning as soon as a matching device is found instead of waiting
+   * for the full timeout. Useful for connect flows; leave false for `list`.
+   */
+  stopOnFirst?: boolean;
+  /**
+   * Case-insensitive id / name substring filter. Only matching devices are
+   * returned; with `stopOnFirst`, the scan ends on the first match.
+   */
+  match?: string;
 }
 
 export interface ConnectOptions {
@@ -83,9 +93,33 @@ function matchesDeviceName(name: string | undefined, hints: string[]): boolean {
   return hints.some((hint) => lower.includes(hint.toLowerCase()));
 }
 
+/** Case-insensitive id / name substring match (exported for tests). */
+export function deviceMatchesFilter(device: DiscoveredDevice, match?: string): boolean {
+  if (!match) {
+    return true;
+  }
+  const needle = match.toLowerCase();
+  return device.id.toLowerCase().includes(needle) || device.name.toLowerCase().includes(needle);
+}
+
 async function loadNoble(): Promise<NobleModule["default"]> {
   const mod = await import("@abandonware/noble");
   return (mod.default ?? mod) as NobleModule["default"];
+}
+
+/** Peripherals seen during discover — reused by connect to avoid a second scan. */
+const peripheralCache = new Map<string, NoblePeripheral>();
+
+function rememberPeripheral(peripheral: NoblePeripheral): void {
+  for (const key of [peripheral.id, peripheral.uuid, peripheral.address]) {
+    if (key) {
+      peripheralCache.set(key.toLowerCase(), peripheral);
+    }
+  }
+}
+
+function cachedPeripheral(deviceId: string): NoblePeripheral | undefined {
+  return peripheralCache.get(deviceId.toLowerCase());
 }
 
 function waitForPoweredOn(noble: NobleModule["default"]): Promise<void> {
@@ -128,6 +162,8 @@ export class DitooClient extends EventEmitter {
 
   static async discover(options: DiscoverOptions = {}): Promise<DiscoveredDevice[]> {
     const timeoutMs = options.timeoutMs ?? 8000;
+    const stopOnFirst = options.stopOnFirst ?? false;
+    const match = options.match;
     const hints = [...DEVICE_NAME_HINTS, ...(options.nameHints ?? [])];
     const noble = await loadNoble();
     await waitForPoweredOn(noble);
@@ -135,6 +171,21 @@ export class DitooClient extends EventEmitter {
     const found = new Map<string, DiscoveredDevice>();
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+
+      const finish = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve(
+          [...found.values()]
+            .filter((d) => deviceMatchesFilter(d, match))
+            .sort((a, b) => b.rssi - a.rssi),
+        );
+      };
+
       const onDiscover = (peripheral: NoblePeripheral) => {
         const name = peripheral.advertisement.localName ?? "";
         const serviceHit = (peripheral.advertisement.serviceUuids ?? [])
@@ -143,18 +194,20 @@ export class DitooClient extends EventEmitter {
         if (!serviceHit && !matchesDeviceName(name, hints)) {
           return;
         }
-        found.set(peripheral.id, {
+        rememberPeripheral(peripheral);
+        const device: DiscoveredDevice = {
           id: peripheral.id,
           address: peripheral.address || peripheral.id,
           name: name || "(unknown)",
           rssi: peripheral.rssi,
-        });
+        };
+        found.set(peripheral.id, device);
+        if (stopOnFirst && deviceMatchesFilter(device, match)) {
+          finish();
+        }
       };
 
-      const timer = setTimeout(() => {
-        cleanup();
-        resolve([...found.values()].sort((a, b) => b.rssi - a.rssi));
-      }, timeoutMs);
+      const timer = setTimeout(finish, timeoutMs);
 
       const cleanup = () => {
         clearTimeout(timer);
@@ -165,8 +218,11 @@ export class DitooClient extends EventEmitter {
       noble.on("discover", onDiscover);
       noble.startScanning([], false, (error) => {
         if (error) {
-          cleanup();
-          reject(error);
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(error);
+          }
         }
       });
     });
@@ -520,9 +576,19 @@ export class DitooClient extends EventEmitter {
     noble: NobleModule["default"],
     deviceId: string,
   ): Promise<NoblePeripheral> {
+    const cached = cachedPeripheral(deviceId);
+    if (cached) {
+      return cached;
+    }
+
     const target = deviceId.toLowerCase();
     return new Promise((resolve, reject) => {
+      let settled = false;
       const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         cleanup();
         reject(new Error(`Device not found while scanning: ${deviceId}`));
       }, 15000);
@@ -532,6 +598,11 @@ export class DitooClient extends EventEmitter {
           .filter(Boolean)
           .map((v) => v.toLowerCase());
         if (ids.includes(target)) {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          rememberPeripheral(peripheral);
           cleanup();
           resolve(peripheral);
         }
@@ -547,15 +618,19 @@ export class DitooClient extends EventEmitter {
         .then(() => {
           noble.on("discover", onDiscover);
           noble.startScanning([], false, (error) => {
-            if (error) {
+            if (error && !settled) {
+              settled = true;
               cleanup();
               reject(error);
             }
           });
         })
         .catch((error) => {
-          cleanup();
-          reject(error);
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(error);
+          }
         });
     });
   }

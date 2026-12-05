@@ -13,6 +13,9 @@
       "import": "./dist/index.js"
     }
   },
+  "bin": {
+    "ditoo": "./dist/cli.js"
+  },
   "files": [
     "dist",
     "PROTOCOL.md",
@@ -48,10 +51,12 @@
   },
   "homepage": "https://github.com/kamkozlowski/divoom-ditoo-client#readme",
   "dependencies": {
-    "@abandonware/noble": "^1.9.2-26"
+    "@abandonware/noble": "^1.9.2-26",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.1",
+    "@types/pngjs": "^6.0.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }

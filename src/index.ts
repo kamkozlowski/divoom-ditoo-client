@@ -1,4 +1,4 @@
-export { DitooClient } from "./client.js";
+export { DitooClient, deviceMatchesFilter } from "./client.js";
 export type {
   ConnectOptions,
   DiscoverOptions,
@@ -25,6 +25,9 @@ export { CLASSIC_LIMITATIONS } from "./classic.js";
 
 export { encodeImage, solidFrame } from "./image.js";
 export type { Rgb } from "./image.js";
+
+export { frameFromPng } from "./png.js";
+export type { FrameFromPngOptions } from "./png.js";
 
 export {
   DEFAULT_CHUNK_PAYLOAD_SIZE,

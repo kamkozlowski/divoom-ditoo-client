@@ -10,6 +10,16 @@ export { DitooSession } from "./session.js";
 export { buildPacket, buildSppPacket, chunkPacket } from "./packet.js";
 export * as commands from "./commands.js";
 export {
+  LANGUAGE_CODES,
+  languageIndex,
+  parseClockFaceReply,
+} from "./commands.js";
+export type {
+  AlarmOptions,
+  KeyboardBacklightAction,
+  LanguageCode,
+} from "./commands.js";
+export {
   CHANNEL,
   CHUNK_SIZE,
   DEVICE_NAME_HINTS,
@@ -28,6 +38,9 @@ export type { Rgb } from "./image.js";
 
 export { frameFromPng } from "./png.js";
 export type { FrameFromPngOptions } from "./png.js";
+
+export { frameFromImage } from "./load-image.js";
+export type { FrameFromImageOptions } from "./load-image.js";
 
 export { framesFromGif, framesFromPngSequence } from "./gif.js";
 export type {

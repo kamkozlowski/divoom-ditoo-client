@@ -60,7 +60,14 @@ feefaa550900010100000074007f00
 | `clockChannel` / `cloudChannel` | `45 00` / `45 02` | Implemented |
 | `setStartupChannel` | `8a 01 CC` | Implemented (NV boot channel; Orion-validated) |
 | `playSlot` | `45 04 N` | Implemented (**Signal** presets; Custom-slot select still open) |
-| `getVolume` | `09` | Primer only |
+| `setVolume` / `getVolume` | `08 VV` / `09` | Implemented (futpib; volume 0–16; get parses notify) |
+| `setPlayStatus` | `0a 01` / `0a 00` | Implemented (futpib play/pause) |
+| `keyboardBacklight` | `23` + mode | Implemented (futpib next=0/prev=1/toggle=2) |
+| `setDateTime` | `18` + Y%100,Y/100,M,D,h,m,s | Implemented (futpib layout; distinct from init `syncTime`) |
+| `setLanguage` | `bd 26` + index | Implemented (futpib language map) |
+| `setClockFace` / `getClockFace` | `bd 14` LE16 / `bd 15` | Implemented (futpib) |
+| `modeLight` / `Hot` / `Special` / `Music` | `45` + futpib payloads | Implemented |
+| `setAlarm` | `43` + 10-byte body | Implemented (futpib alarm.rs fixture) |
 | `queryState` | `46` | Implemented (notify parser maps reply) |
 | `registerController` | `4f` + UUID snippet | Implemented (full init) |
 | `deviceInfo` | `ba 01` | Implemented (full init) |

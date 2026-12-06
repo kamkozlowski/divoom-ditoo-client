@@ -114,6 +114,7 @@ function paintWindow(
   y: number,
 ): Rgb[] {
   const pixels = solidFrame(bg[0], bg[1], bg[2]);
+  const ink: Rgb = [fg[0], fg[1], fg[2]];
   for (let x = 0; x < 16; x++) {
     const col = columns[offset + x];
     if (!col) {
@@ -127,7 +128,8 @@ function paintWindow(
       if (py < 0 || py >= 16) {
         continue;
       }
-      pixels[py * 16 + x] = fg;
+      // Copy RGB so frames never share mutable color refs with options.fg.
+      pixels[py * 16 + x] = [ink[0], ink[1], ink[2]];
     }
   }
   return pixels;
@@ -151,12 +153,12 @@ export function renderStaticText(text: string, options: TextRenderOptions = {}):
 export interface ScrollingTextOptions extends TextRenderOptions {
   /** Milliseconds per scroll step (default 120). */
   frameTimeMs?: number;
-  /** Extra blank columns after the text before looping (default 16). */
+  /** Extra blank columns after the text before clearing (default 8). */
   tailPadding?: number;
 }
 
 /**
- * Build scrolling frames for `uploadAnimationFromFrames` / `0x8b`.
+ * Build scrolling frames for `displayScrollingText` (sent frame-by-frame via `0x44`).
  * Each frame shifts the glyph band one pixel left.
  */
 export function renderScrollingText(
@@ -170,17 +172,24 @@ export function renderScrollingText(
   const bg = options.bg ?? ([0, 0, 0] as const);
   const y = options.y ?? 5;
   const frameTimeMs = options.frameTimeMs ?? 120;
-  const tailPadding = options.tailPadding ?? 16;
+  const tailPadding = options.tailPadding ?? 8;
 
-  const columns = layoutColumns(text);
+  // Short lead-in (from the right) + trail so the band clears the 16px window.
+  const leadIn = 8;
+  const columns: number[][] = [];
+  for (let i = 0; i < leadIn; i++) {
+    columns.push(Array.from({ length: GLYPH_H }, () => 0));
+  }
+  columns.push(...layoutColumns(text));
   for (let i = 0; i < GLYPH_GAP + tailPadding; i++) {
     columns.push(Array.from({ length: GLYPH_H }, () => 0));
   }
 
   const frames: Rgb[][] = [];
-  const steps = Math.max(1, columns.length);
+  const steps = Math.max(1, columns.length - 15);
   for (let offset = 0; offset < steps; offset++) {
     frames.push(paintWindow(columns, offset, fg, bg, y));
   }
+  frames.push(solidFrame(bg[0], bg[1], bg[2]));
   return { frames, frameTimeMs };
 }

@@ -56,23 +56,44 @@ After `npm run build` (or `npm link` / global install):
 ```bash
 npx ditoo list
 npx ditoo brightness 40
-npx ditoo image ./icon.png
-npx ditoo image ./icon.png --brightness 60 --init full --device Ditoo
+npx ditoo image ./icon.png          # PNG / JPEG / GIF (first frame)
 npx ditoo anim examples/test-anim.gif --brightness 40 --device Ditoo
-npx ditoo anim ./frames/ --delay 120
+npx ditoo volume set 8
+npx ditoo volume get
+npx ditoo play
+npx ditoo pause
+npx ditoo keyboard toggle
+npx ditoo datetime
+npx ditoo language en
+npx ditoo clock set 123
+npx ditoo mode light 2 --color 255,0,0 --brightness 80
+npx ditoo mode hot
+npx ditoo alarm on --time 07:30 --repeat 62
+npx ditoo text HI
+npx ditoo scroll "Hello"
+npx ditoo raw 0x37 --data 00 --query
 ```
 
 - Multiple devices → interactive pick (or pass `--device <id|name>`)
 - Connect commands stop the BLE scan as soon as a device is found (`stopOnFirst`); `list` still waits the full `--timeout`
 - `connect` reuses the peripheral from `discover` (no second scan). Minimal init still pauses ~1s after SetUTC (protocol)
-- PNG / GIF frames are nearest-neighbor scaled to 16×16; alpha composites over black
+- PNG / JPEG / GIF frames are nearest-neighbor scaled to 16×16; WebP not supported (convert to PNG)
 - `anim` accepts a `.gif` or a directory of PNGs (streamed `0x8b` playback). If nothing plays, retry with `--init full`
+- Stock control opcodes follow [futpib rust](https://github.com/futpib/divoom-ditoo-pro-controller/tree/rust) (BLE only; no USB/Lua/video)
 
-Examples (smoke scripts):
+Examples (smoke scripts, after `npm run build`):
 
-- `node examples/brightness.mjs` — brightness smoke
-- `node examples/image.mjs` — solid image + short text (after `npm run build`)
-- `node examples/init-full.mjs` — full iOS-verbatim init (`initMode: "full"`)
+- `node examples/brightness.mjs` — brightness
+- `node examples/image.mjs` — solid frame + static text
+- `node examples/png-image.mjs` — `examples/test-icon.png` → panel
+- `node examples/anim.mjs` — GIF animation (`test-anim.gif`, `initMode: "full"`)
+- `node examples/text.mjs` — static + scrolling text
+- `node examples/volume.mjs` — volume get/set, play/pause
+- `node examples/keyboard.mjs` — keyboard backlight next/prev/toggle
+- `node examples/modes.mjs` — light / hot / special / music / clock
+- `node examples/datetime-clock.mjs` — datetime, language, clock face, queryState
+- `node examples/alarm.mjs` — enable then disable a sample alarm
+- `node examples/init-full.mjs` — full iOS-verbatim init
 
 ## What works today
 
@@ -84,13 +105,16 @@ Examples (smoke scripts):
 | Minimal init (futpib / Ditoo default) | Implemented |
 | Full ~30-command iOS init (`initMode: "full"`) | Implemented (Orion order + font blob; unit-tested) |
 | Brightness (`0x74`) | Implemented (protocol + unit fixtures; hardware TBD in this repo) |
-| Lighting / clock / startup channel / play slot | Packet builders + client methods |
+| Volume / play / pause / keyboard backlight | Implemented (futpib opcodes; CLI) |
+| Clock face / datetime / language / display modes / alarm | Implemented (futpib; CLI) |
+| Lighting / clock channel / startup channel / play slot | Packet builders + client methods |
 | Static image (`0x44` + `bd 31` / `9f` preamble) | Implemented (Orion protocol; unit-tested) |
-| PNG → 16×16 (`frameFromPng` + `ditoo` CLI) | Implemented |
+| PNG / JPEG / GIF → 16×16 (`frameFromImage` + CLI) | Implemented (WebP → convert to PNG) |
 | GIF / PNG-sequence → animation (`framesFromGif` / `ditoo anim`) | Implemented (streamed `0x8b`; unit-tested) |
 | Animation upload (`0x8b` announce / chunks / commit + AA frames) | Implemented (**streamed playback**; unit-tested) |
 | Persistent boot channel (`0x8a`) | Implemented (Orion-validated opcode; not hardware-smoked here) |
-| Text display | Rasterize → image/animation (no native BLE text opcode cited) |
+| Text display | Rasterize → image/animation (CLI `text` / `scroll`) |
+| Raw opcode send / query | Implemented (`ditoo raw`) |
 | Notify/response parser (`0x33`, `0x46`, …) | Implemented |
 | Packet CRC / envelope fixtures | Unit-tested against futpib / Orion fixtures |
 | Classic RFCOMM transport | **Not** implemented (documented only) |

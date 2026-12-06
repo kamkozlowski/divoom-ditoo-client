@@ -38,3 +38,5 @@ await client.staticImage(solidFrame(255, 0, 128));
 
 console.log("Done.");
 await client.disconnect();
+
+process.exit(0);

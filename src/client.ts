@@ -10,6 +10,7 @@ import {
   WRITE_PACING_MS,
 } from "./constants.js";
 import * as commands from "./commands.js";
+import type { AlarmOptions, KeyboardBacklightAction } from "./commands.js";
 import { chunkPacket } from "./packet.js";
 import { DitooSession } from "./session.js";
 import type { ChannelId } from "./constants.js";
@@ -343,9 +344,125 @@ export class DitooClient extends EventEmitter {
     await this.writePacket(commands.setBrightness(this.session, value));
   }
 
+  /** Set volume 0–16 (`0x08`). */
+  async setVolume(value: number): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setVolume(this.session, value));
+  }
+
+  /**
+   * Query volume (`0x09`) and wait for a notify reply.
+   * Returns the first data byte of a matching `0x09` response when present.
+   */
+  async getVolume(settleMs = 400): Promise<number> {
+    this.assertReady();
+    this.clearResponses();
+    await this.writePacket(commands.getVolume(this.session));
+    await sleep(settleMs);
+    const replies = this.drainResponses();
+    const hit = replies.find((r) => r.command === 0x09 && r.data.length > 0);
+    if (!hit) {
+      throw new Error("No volume reply received — try a longer settle or check BLE link");
+    }
+    return hit.data[0]!;
+  }
+
+  async play(): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setPlayStatus(this.session, true));
+  }
+
+  async pause(): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setPlayStatus(this.session, false));
+  }
+
+  async keyboardBacklight(action: KeyboardBacklightAction): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.keyboardBacklight(this.session, action));
+  }
+
+  /**
+   * Set device date/time using futpib `0x18` layout (not the Orion init `syncTime`).
+   */
+  async setDateTime(date = new Date()): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setDateTime(this.session, date));
+  }
+
+  async setLanguage(code: string): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setLanguage(this.session, code));
+  }
+
+  async setClockFace(clockId: number): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setClockFace(this.session, clockId));
+  }
+
+  async getClockFace(settleMs = 400): Promise<number> {
+    this.assertReady();
+    this.clearResponses();
+    await this.writePacket(commands.getClockFace(this.session));
+    await sleep(settleMs);
+    const replies = this.drainResponses();
+    const hit = replies.find(
+      (r) =>
+        (r.command === 0xbd || r.command === 0x15) &&
+        r.data.length >= 2,
+    );
+    if (!hit) {
+      throw new Error("No clock-face reply received");
+    }
+    // Prefer body after opcode when command is 0xbd.
+    if (hit.command === 0xbd) {
+      return commands.parseClockFaceReply(hit.data);
+    }
+    return commands.parseClockFaceReply(
+      Buffer.concat([Buffer.from([0x15]), hit.data]),
+    );
+  }
+
   async lighting(r: number, g: number, b: number, brightness = 100): Promise<void> {
     this.assertReady();
     await this.writePacket(commands.lighting(this.session, r, g, b, brightness));
+  }
+
+  /**
+   * Light channel with sub-mode (0=clock … 6=music) — futpib `mode light`.
+   */
+  async modeLight(
+    subMode: number,
+    r: number,
+    g: number,
+    b: number,
+    brightness = 100,
+    on = true,
+  ): Promise<void> {
+    this.assertReady();
+    await this.writePacket(
+      commands.modeLight(this.session, subMode, r, g, b, brightness, on),
+    );
+  }
+
+  async modeHot(): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.modeHot(this.session));
+  }
+
+  async modeSpecial(subType: number): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.modeSpecial(this.session, subType));
+  }
+
+  async modeMusic(subType: number): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.modeMusic(this.session, subType));
+  }
+
+  async setAlarm(options: AlarmOptions): Promise<void> {
+    this.assertReady();
+    await this.writePacket(commands.setAlarm(this.session, options));
   }
 
   async clock(): Promise<void> {
@@ -361,6 +478,34 @@ export class DitooClient extends EventEmitter {
   async playSlot(slot: number): Promise<void> {
     this.assertReady();
     await this.writePacket(commands.playSlot(this.session, slot));
+  }
+
+  /**
+   * Send an arbitrary opcode+args payload. With `query: true`, waits for a
+   * notify whose command matches `opcode` (or `0xbd` for extended).
+   */
+  async sendRaw(
+    opcode: number,
+    data: Uint8Array | number[] = [],
+    options: { query?: boolean; settleMs?: number } = {},
+  ): Promise<ParsedNotify[]> {
+    this.assertConnected();
+    const body = Buffer.concat([
+      Buffer.from([opcode & 0xff]),
+      Buffer.from(data instanceof Uint8Array ? data : Uint8Array.from(data)),
+    ]);
+    if (options.query) {
+      this.clearResponses();
+    }
+    await this.writePacket(commands.rawPayload(this.session, body));
+    if (!options.query) {
+      return [];
+    }
+    await sleep(options.settleMs ?? 400);
+    const replies = this.drainResponses();
+    return replies.filter(
+      (r) => r.command === (opcode & 0xff) || (opcode === 0xbd && r.command === 0xbd),
+    );
   }
 
   /**
@@ -462,7 +607,11 @@ export class DitooClient extends EventEmitter {
   }
 
   /**
-   * Scrolling text via generated `0x8b` animation frames (render-to-pixels path).
+   * Scrolling text by rasterizing frames and sending each via `0x44` static image.
+   *
+   * Ditoo plays multi-color `0x8b` GIFs reliably, but sparse glyph scroll uploads
+   * often fail to display or knock the panel into its built-in animation cycle.
+   * Frame-by-frame `staticImage` matches the working `text` path.
    */
   async displayScrollingText(
     text: string,
@@ -472,19 +621,22 @@ export class DitooClient extends EventEmitter {
       y?: number;
       frameTimeMs?: number;
       tailPadding?: number;
+      /** Kept for API compatibility; unused (0x44 path, not 0x8b slot). */
       slot?: number;
       interChunkDelayMs?: number;
     } = {},
   ): Promise<void> {
     const { frames, frameTimeMs } = renderScrollingText(text, options);
-    const animOpts: {
-      frameTimeMs?: number | ReadonlyArray<number>;
-      interChunkDelayMs?: number;
-    } = { frameTimeMs };
-    if (options.interChunkDelayMs !== undefined) {
-      animOpts.interChunkDelayMs = options.interChunkDelayMs;
+    if (frames.length === 0) {
+      throw new Error("scrolling text produced no frames");
     }
-    await this.uploadAnimationFromFrames(options.slot ?? 0, frames, animOpts);
+    const pace = Math.max(40, options.interChunkDelayMs ?? frameTimeMs);
+    for (let i = 0; i < frames.length; i++) {
+      await this.staticImage(frames[i]!);
+      // Hold last clear frame a bit longer so the panel does not flash leftovers.
+      const hold = i === frames.length - 1 ? Math.max(pace, 300) : pace;
+      await sleep(hold);
+    }
   }
 
   /**

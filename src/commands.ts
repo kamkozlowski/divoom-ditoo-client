@@ -109,9 +109,219 @@ export function playSlot(session: DitooSession, slot: number): Buffer {
   return buildPacket([0x45, 0x04, clamp(Math.round(slot), 0, 11)], session);
 }
 
-/** Read-only volume probe used by some controllers as a BLE sequence primer. */
+/**
+ * Set volume 0–16 (`0x08 VV`).
+ * Source: futpib/divoom-ditoo-pro-controller `Command::SetVolume` (BLE-verified fw 306007).
+ */
+export function setVolume(session: DitooSession, value: number): Buffer {
+  return buildPacket([0x08, clamp(Math.round(value), 0, 16)], session);
+}
+
+/** Read volume (`0x09`). Device replies with a 1-byte volume on notify. */
 export function getVolume(session: DitooSession): Buffer {
   return buildPacket([0x09], session);
+}
+
+/**
+ * Play / pause SD-card (or current) playback (`0x0a 01` / `0x0a 00`).
+ * Source: futpib `send_set_play_status`.
+ */
+export function setPlayStatus(session: DitooSession, playing: boolean): Buffer {
+  return buildPacket([0x0a, playing ? 0x01 : 0x00], session);
+}
+
+export type KeyboardBacklightAction = "next" | "prev" | "toggle";
+
+/**
+ * Keyboard backlight (`0x23` + mode).
+ * futpib `main.rs`: next=0, prev=1, toggle=2.
+ */
+export function keyboardBacklight(
+  session: DitooSession,
+  action: KeyboardBacklightAction,
+): Buffer {
+  const mode = action === "next" ? 0 : action === "prev" ? 1 : 2;
+  return buildPacket([0x23, mode], session);
+}
+
+/**
+ * Set wall-clock via futpib datetime layout (`0x18` + 7 bytes).
+ * Distinct from `syncTime` (Orion/iOS init layout with ISO week + weekday).
+ * Source: futpib `protocol/datetime.rs`.
+ */
+export function setDateTime(session: DitooSession, date = new Date()): Buffer {
+  const year = date.getFullYear();
+  return buildPacket(
+    [
+      0x18,
+      year % 100,
+      Math.floor(year / 100),
+      date.getMonth() + 1,
+      date.getDate(),
+      date.getHours(),
+      date.getMinutes(),
+      date.getSeconds(),
+    ],
+    session,
+  );
+}
+
+/** Language codes supported by futpib `extended_command::language_index`. */
+export const LANGUAGE_CODES = [
+  "en",
+  "zh-hans",
+  "zh-hant",
+  "ja",
+  "th",
+  "fr",
+  "it",
+  "he",
+  "es",
+  "de",
+  "ru",
+  "pt",
+  "ko",
+  "nl",
+  "uk",
+  "ms",
+] as const;
+
+export type LanguageCode = (typeof LANGUAGE_CODES)[number];
+
+export function languageIndex(code: string): number {
+  const idx = (LANGUAGE_CODES as readonly string[]).indexOf(code);
+  if (idx < 0) {
+    throw new Error(
+      `Unknown language "${code}". Supported: ${LANGUAGE_CODES.join(", ")}`,
+    );
+  }
+  return idx;
+}
+
+/**
+ * Set UI language (`0xbd 0x26` + index).
+ * Source: futpib `extended_command::SET_LANGUAGE`.
+ */
+export function setLanguage(session: DitooSession, code: string): Buffer {
+  return buildPacket([0xbd, 0x26, languageIndex(code)], session);
+}
+
+/**
+ * Set clock face id (`0xbd 0x14` + LE16).
+ * Source: futpib `SET_USER_DEFINE_TIME` / `send_set_clock_face`.
+ */
+export function setClockFace(session: DitooSession, clockId: number): Buffer {
+  const id = clamp(Math.round(clockId), 0, 0xffff);
+  return buildPacket([0xbd, 0x14, id & 0xff, (id >> 8) & 0xff], session);
+}
+
+/** Query clock face (`0xbd 0x15`). Reply data: `[15, id_lo, id_hi, …]`. */
+export function getClockFace(session: DitooSession): Buffer {
+  return buildPacket([0xbd, 0x15], session);
+}
+
+export function parseClockFaceReply(data: Uint8Array): number {
+  // Extended replies often echo the selector as the first data byte.
+  if (data.length >= 3 && data[0] === 0x15) {
+    return data[1]! | (data[2]! << 8);
+  }
+  if (data.length >= 2) {
+    return data[0]! | (data[1]! << 8);
+  }
+  throw new Error("GetClockFace response too short");
+}
+
+/**
+ * Display mode payloads for `0x45` (futpib `send_set_box_mode`).
+ * Light: `01 sub r g b bri on 00 00 00`
+ */
+export function modeLight(
+  session: DitooSession,
+  subMode: number,
+  r: number,
+  g: number,
+  b: number,
+  brightness = 100,
+  on = true,
+): Buffer {
+  return buildPacket(
+    [
+      0x45,
+      0x01,
+      clamp(Math.round(subMode), 0, 6),
+      r & 0xff,
+      g & 0xff,
+      b & 0xff,
+      clamp(Math.round(brightness), 0, 100),
+      on ? 1 : 0,
+      0,
+      0,
+      0,
+    ],
+    session,
+  );
+}
+
+export function modeHot(session: DitooSession): Buffer {
+  return buildPacket([0x45, 0x02], session);
+}
+
+export function modeSpecial(session: DitooSession, subType: number): Buffer {
+  return buildPacket([0x45, 0x03, clamp(Math.round(subType), 0, 255)], session);
+}
+
+export function modeMusic(session: DitooSession, subType: number): Buffer {
+  return buildPacket(
+    [0x45, 0x04, clamp(Math.round(subType), 0, 255), 0, 0, 0, 0, 0, 0, 0, 0],
+    session,
+  );
+}
+
+export type AlarmOptions = {
+  index?: number;
+  enable: boolean;
+  /** Local time — hour/minute used. */
+  time: Date | { hours: number; minutes: number };
+  /** Bitmask Sun=bit0 … Sat=bit6 (futpib: 62 = Mon–Fri). */
+  repeat?: number;
+  mode?: number;
+  triggerMode?: number;
+  /** FM frequency in tenths of MHz (e.g. 1003 = 100.3). Encoded as [freq%100, freq/100]. */
+  frequency?: number;
+  volume?: number;
+};
+
+/**
+ * Write alarm slot (`0x43` + 10-byte body).
+ * Source: futpib `protocol/alarm.rs` / Divoom docin.
+ */
+export function setAlarm(session: DitooSession, options: AlarmOptions): Buffer {
+  const index = clamp(Math.round(options.index ?? 0), 0, 255);
+  const hours =
+    options.time instanceof Date ? options.time.getHours() : options.time.hours;
+  const minutes =
+    options.time instanceof Date ? options.time.getMinutes() : options.time.minutes;
+  const repeat = clamp(Math.round(options.repeat ?? 0), 0, 127);
+  const mode = clamp(Math.round(options.mode ?? 0), 0, 255);
+  const trigger = clamp(Math.round(options.triggerMode ?? 1), 0, 255);
+  const frequency = clamp(Math.round(options.frequency ?? 0), 0, 0xffff);
+  const volume = clamp(Math.round(options.volume ?? 40), 0, 100);
+  return buildPacket(
+    [
+      0x43,
+      index,
+      options.enable ? 1 : 0,
+      clamp(hours, 0, 23),
+      clamp(minutes, 0, 59),
+      repeat,
+      mode,
+      trigger,
+      frequency % 100,
+      Math.floor(frequency / 100),
+      volume,
+    ],
+    session,
+  );
 }
 
 /** Escape hatch: wrap an arbitrary opcode+args payload. */

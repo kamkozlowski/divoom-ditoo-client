@@ -31,3 +31,5 @@ console.log(
   state.map((s) => ({ kind: s.kind, channel: s.state?.channel, bri: s.state?.brightness })),
 );
 await client.disconnect();
+
+process.exit(0);

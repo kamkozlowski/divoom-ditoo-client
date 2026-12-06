@@ -24,10 +24,12 @@ function clampByte(value: number): number {
 
 /** Build a 16×16 solid-color frame (256 RGB tuples). */
 export function solidFrame(r: number, g: number, b: number): Rgb[] {
-  const color: Rgb = [clampByte(r), clampByte(g), clampByte(b)];
-  return Array.from({ length: 256 }, () => color);
+  const rr = clampByte(r);
+  const gg = clampByte(g);
+  const bb = clampByte(b);
+  // Unique tuple per pixel — shared references break later in-place edits / encoders.
+  return Array.from({ length: 256 }, () => [rr, gg, bb] as const);
 }
-
 /**
  * Encode 256 RGB tuples into a `0x44` image payload (not yet envelope-wrapped).
  */

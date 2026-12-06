@@ -31,3 +31,5 @@ console.log("Connected + session unlocked. Setting brightness to 40…");
 await client.setBrightness(40);
 console.log("Done.");
 await client.disconnect();
+
+process.exit(0);

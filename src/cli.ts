@@ -22,6 +22,13 @@ type GlobalOpts = {
   brightness?: number;
   delayMs?: number;
   slot: number;
+  /**
+   * Push frames live via `0x44` until Ctrl+C (or `--loops N`).
+   * Default is on-device `0x8b` upload that should loop after disconnect.
+   */
+  live?: boolean;
+  /** Finite loop count for `--live` (default: until Ctrl+C). */
+  loops?: number;
   color?: [number, number, number];
   on?: boolean;
   index?: number;
@@ -62,6 +69,9 @@ function printUsage(): void {
   ditoo brightness <0-100> [common]
   ditoo image <file.png|jpg|gif> [--brightness N] [common]
   ditoo anim <file.gif|png-dir> [--delay ms] [--slot N] [common]
+                         (default: 0x8b upload — should loop on-device after CLI exits)
+  ditoo anim <file.gif|png-dir> --live [--loops N] [--delay ms] [common]
+                         (push frames via 0x44 until Ctrl+C; use if 0x8b shows nothing)
   ditoo volume get|set <0-16> [common]
   ditoo play | pause [common]
   ditoo keyboard next|prev|toggle [common]
@@ -156,6 +166,13 @@ function parseArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--slot") {
       opts.slot = Number(takeValue(rest, i, arg));
       i += 1;
+    } else if (arg === "--loops") {
+      opts.loops = Number(takeValue(rest, i, arg));
+      i += 1;
+    } else if (arg === "--live") {
+      opts.live = true;
+    } else if (arg === "--stream") {
+      // Back-compat alias: default is already on-device 0x8b.
     } else if (arg === "--color") {
       opts.color = parseColor(takeValue(rest, i, arg));
       i += 1;
@@ -454,8 +471,38 @@ async function main(): Promise<void> {
           await client.setBrightness(parsed.opts.brightness);
         }
         const { frames, frameTimeMs } = loadAnimation(parsed.path, parsed.opts.delayMs);
-        await client.uploadAnimationFromFrames(parsed.opts.slot, frames, { frameTimeMs });
-        console.log(`Sent animation ${parsed.path} (${frames.length} frames).`);
+        if (parsed.opts.live) {
+          const loops =
+            parsed.opts.loops !== undefined ? parsed.opts.loops : Number.POSITIVE_INFINITY;
+          if (!(loops === Number.POSITIVE_INFINITY || (Number.isInteger(loops) && loops >= 1))) {
+            throw new Error(`--loops must be an integer >= 1, got ${parsed.opts.loops}`);
+          }
+          const ac = new AbortController();
+          const onSigInt = () => {
+            ac.abort();
+          };
+          process.once("SIGINT", onSigInt);
+          const label = Number.isFinite(loops)
+            ? `${frames.length} frames × ${loops} loops`
+            : `${frames.length} frames, until Ctrl+C`;
+          console.log(`Playing ${parsed.path} (${label} via 0x44)…`);
+          try {
+            await client.playAnimationFrames(frames, {
+              frameTimeMs,
+              loops,
+              signal: ac.signal,
+            });
+          } finally {
+            process.removeListener("SIGINT", onSigInt);
+          }
+          console.log(ac.signal.aborted ? "Stopped." : "Done.");
+        } else {
+          await client.uploadAnimationFromFrames(parsed.opts.slot, frames, { frameTimeMs });
+          console.log(
+            `Uploaded animation ${parsed.path} (${frames.length} frames, 0x8b — should loop on-device).`,
+          );
+          console.log("If the panel stays blank, retry with --live");
+        }
         break;
       }
       case "volume":

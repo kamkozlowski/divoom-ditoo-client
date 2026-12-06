@@ -391,44 +391,17 @@ export function staticImage(session: DitooSession, pixels: ReadonlyArray<Rgb>): 
   return [...imagePreamble(session), buildPacket(inner, session)];
 }
 
-/**
- * Announce an upcoming chunked animation upload (`0x8b 0x00 <slot> <num_chunks> 0x00 0x00`).
- * Source: orionparrott/divoom-protocol `animation_announce`.
- */
-export function animationAnnounce(session: DitooSession, slot: number, numChunks: number): Buffer {
-  if (slot < 0 || slot > 255) {
-    throw new Error(`slot must be 0..255, got ${slot}`);
-  }
-  if (numChunks < 1 || numChunks > 255) {
-    throw new Error(`numChunks must be 1..255, got ${numChunks}`);
-  }
-  return buildPacket([0x8b, 0x00, slot, numChunks, 0x00, 0x00], session);
+function u32le(value: number): number[] {
+  return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff];
 }
 
-/**
- * Long-form `0x8b` animation chunk (seq field replaced by `00 8b` marker).
- * Wire: `FE EF AA 55 | len | 00 8b | 01 slot numChunks 00 chunkIdx | payload | crc`
- */
-export function animationChunk(
-  slot: number,
-  numChunks: number,
-  chunkIdx: number,
-  payload: Uint8Array,
-): Buffer {
-  if (slot < 0 || slot > 255) {
-    throw new Error(`slot must be 0..255, got ${slot}`);
+function assertFileSize(fileSize: number): void {
+  if (!Number.isInteger(fileSize) || fileSize < 1 || fileSize > 0xffffffff) {
+    throw new Error(`fileSize must be a positive 32-bit integer, got ${fileSize}`);
   }
-  if (numChunks < 1 || numChunks > 255) {
-    throw new Error(`numChunks must be 1..255, got ${numChunks}`);
-  }
-  if (chunkIdx < 0 || chunkIdx >= numChunks) {
-    throw new Error(`chunkIdx must be 0..${numChunks - 1}, got ${chunkIdx}`);
-  }
+}
 
-  const body = Buffer.concat([
-    Buffer.from([0x01, slot, numChunks, 0x00, chunkIdx]),
-    Buffer.from(payload),
-  ]);
+function longForm8b(body: Buffer): Buffer {
   const length = 2 + body.length + 2;
   if (length > 0xffff) {
     throw new Error(`chunk too large: ${length} bytes`);
@@ -445,34 +418,63 @@ export function animationChunk(
 }
 
 /**
- * Final `0x8b` commit that triggers streamed playback after all chunks.
- * Uses long-form framing (no session seq). Trailer defaults to iOS capture bytes.
+ * Start an animation upload: `8b 00 <file_size u32 LE>`.
+ *
+ * Divoom's `0x8b` layout (docin.divoom-gz.com, andreas-mausch Ditoo Pro
+ * controller) is `control_word, file_size u32, [offset_id u16, data]`.
+ * Orion's captures read the same bytes as "slot / num_chunks"; that only
+ * lines up for single-chunk uploads.
+ */
+export function animationAnnounce(session: DitooSession, fileSize: number): Buffer {
+  assertFileSize(fileSize);
+  return buildPacket([0x8b, 0x00, ...u32le(fileSize)], session);
+}
+
+/**
+ * One data packet: `01 <file_size u32 LE> <offset_id u16 LE> <≤256 bytes>`.
+ * Long-form envelope (seq replaced by `00 8b`) as in iOS captures.
+ */
+export function animationChunk(fileSize: number, offsetId: number, payload: Uint8Array): Buffer {
+  assertFileSize(fileSize);
+  if (!Number.isInteger(offsetId) || offsetId < 0 || offsetId > 0xffff) {
+    throw new Error(`offsetId must be 0..65535, got ${offsetId}`);
+  }
+  if (payload.length > 256) {
+    throw new Error(`chunk payload must be ≤256 bytes, got ${payload.length}`);
+  }
+  return longForm8b(
+    Buffer.concat([
+      Buffer.from([0x01, ...u32le(fileSize), offsetId & 0xff, (offsetId >> 8) & 0xff]),
+      Buffer.from(payload),
+    ]),
+  );
+}
+
+/**
+ * iOS-observed trailing packet after the last chunk: a data packet at
+ * `offset_id = numChunks` carrying the captured trailer bytes. The trailer's
+ * first byte doubles as the offset high byte, matching captures byte-for-byte.
  */
 export function animationCommit(
-  slot: number,
+  fileSize: number,
   numChunks: number,
   trailer: Uint8Array = ANIMATION_COMMIT_TRAILER,
 ): Buffer {
-  if (slot < 0 || slot > 255) {
-    throw new Error(`slot must be 0..255, got ${slot}`);
-  }
+  assertFileSize(fileSize);
   if (numChunks < 1 || numChunks > 255) {
     throw new Error(`numChunks must be 1..255, got ${numChunks}`);
   }
-  const body = Buffer.concat([
-    Buffer.from([0x01, slot, numChunks, 0x00, 0x00, numChunks]),
-    Buffer.from(trailer),
-  ]);
-  const length = 2 + body.length + 2;
-  const lenLo = length & 0xff;
-  const lenHi = (length >> 8) & 0xff;
-  const content = Buffer.concat([Buffer.from([0x00, 0x8b]), body]);
-  const crc = (lenLo + lenHi + content.reduce((sum, b) => sum + b, 0)) & 0xffff;
-  return Buffer.concat([
-    Buffer.from([0xfe, 0xef, 0xaa, 0x55, lenLo, lenHi]),
-    content,
-    Buffer.from([crc & 0xff, (crc >> 8) & 0xff]),
-  ]);
+  return longForm8b(
+    Buffer.concat([Buffer.from([0x01, ...u32le(fileSize), numChunks]), Buffer.from(trailer)]),
+  );
+}
+
+/** Read `file_size` back out of a long-form `0x8b` data packet. */
+export function animationChunkFileSize(chunk: Uint8Array): number {
+  if (chunk.length < 13 || chunk[6] !== 0x00 || chunk[7] !== 0x8b || chunk[8] !== 0x01) {
+    throw new Error("not a long-form 0x8b data packet");
+  }
+  return (chunk[9]! | (chunk[10]! << 8) | (chunk[11]! << 16) | (chunk[12]! << 24)) >>> 0;
 }
 
 export { CHANNEL };

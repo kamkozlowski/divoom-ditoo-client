@@ -53,6 +53,7 @@ export { FRAME_SIZE, blendOverBg, rgbaToFrame16 } from "./resample.js";
 export type { ResampleOptions } from "./resample.js";
 
 export {
+  DEFAULT_ANIMATION_MAX_COLORS,
   DEFAULT_CHUNK_PAYLOAD_SIZE,
   INNER_STREAM_PREFIX,
   encodeAnimationStream,
@@ -61,6 +62,8 @@ export {
   splitIntoChunks,
 } from "./aa-frame.js";
 export type { EncodeAnimationStreamOptions, EncodeFrameOptions } from "./aa-frame.js";
+
+export { gainFrame, prepareAnimationFrames, quantizeFrame } from "./quantize.js";
 
 export { NotifyParser, parseStateBody, tryParseNotifyFrame } from "./notify.js";
 export type { DeviceState, NotifyKind, ParsedNotify } from "./notify.js";

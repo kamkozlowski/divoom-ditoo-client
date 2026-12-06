@@ -53,7 +53,7 @@ describe("framesFromGif", () => {
     const { frames, frameTimeMs } = framesFromGif(makeGif());
     const stream = encodeAnimationStream(frames, { frameTimeMs });
     assert.ok(stream.length > 2);
-    assert.deepEqual([...stream.subarray(0, 2)], [0x00, 0x00]);
+    assert.equal(stream[0], 0xaa);
   });
 });
 

@@ -104,25 +104,37 @@ Critical BLE-generation details (Orion):
 Sources: [orionparrott/divoom-protocol](https://github.com/orionparrott/divoom-protocol)
 `commands.py` + `aa_frame.py`; RomRider AA frame format.
 
-1. **Announce** (normal envelope): `8b 00 <slot> <num_chunks> 00 00`
-2. **Chunks** (long-form, no session seq):
+Divoom's documented layout (docin.divoom-gz.com; used by
+[andreas-mausch/divoom-ditoo-pro-controller](https://github.com/andreas-mausch/divoom-ditoo-pro-controller))
+is `8b <control_word> <file_size u32 LE> [<offset_id u16 LE> <≤256 bytes>]`.
+Orion's captures read the same bytes as `slot / num_chunks / chunk_idx`, which
+only lines up for single-chunk files — multi-chunk uploads then carried a bogus
+size and no offsets, so the panel ignored them.
+
+1. **Start** (normal envelope): `8b 00 <file_size u32 LE>`
+2. **Data** (long-form, no session seq), one per 256-byte slice:
 
 ```
-FE EF AA 55 | len | 00 8b | 01 <slot> <num_chunks> 00 <chunk_idx> | payload | crc
+FE EF AA 55 | len | 00 8b | 01 <file_size u32 LE> <offset_id u16 LE> | data | crc
 ```
 
-   Inner payload is an AA-frame byte stream, typically split into ~256-byte pieces.
-   Stream prefix: `00 00` then concatenated frames:
+   The file body is concatenated AA frames (the `00 00` Orion saw at the start
+   of chunk 0 is `offset_id = 0`):
 
 ```
-AA | frame_len_le | time_ms_le | flags | ncolors | palette… | packed indices…
+AA | frame_len_le | time_ms_le | reuse_palette | ncolors | palette… | packed indices…
 ```
 
-3. **Commit** (long-form): header uses `chunk_idx == num_chunks` plus an 11-byte
-   trailer defaulting to the iOS-observed
-   `00 00 0c 89 45 21 00 00 00 00 00` (not fully decoded; replayed verbatim).
+   `reuse_palette = 1` keeps the previous palette and appends `ncolors` new
+   entries; the Divoom app sends the palette once, then `01 00` on every later frame.
 
-**Validated upstream:** streamed playback renders immediately.
+3. **Trailer** (long-form): iOS sends one more data packet at
+   `offset_id = num_chunks` carrying `00 0c 89 45 21 00 00 00 00 00`
+   (not decoded; replayed verbatim).
+
+**Validated upstream:** streamed playback renders immediately and loops after
+disconnect. This client uses a shared ≤16-color palette + auto-gain. Fallback if
+the panel stays blank: `anim --live` (frame-by-frame `0x44`).
 **Still open upstream:** flash-persist of that upload into a Custom channel slot
 across power-cycle (see Custom slots below).
 

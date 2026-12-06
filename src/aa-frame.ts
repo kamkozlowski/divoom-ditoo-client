@@ -12,17 +12,30 @@
  * AA | len_lo len_hi | time_lo time_hi | flags | ncolors | palette… | packed indices…
  * ```
  *
- * Multi-frame streams are concatenated AA frames. Captures prefix the stream
- * with `00 00` before the first AA marker.
+ * Multi-frame streams are concatenated AA frames. `flags = 0x01` means "reuse
+ * the previous palette and append `ncolors` new entries" (Ditoo Pro captures,
+ * andreas-mausch/divoom-ditoo-pro-controller).
  */
 
 import type { Rgb } from "./image.js";
+import { quantizeFrame } from "./quantize.js";
 
-/** Inner-stream prefix observed at offsets 0–1 of chunk 0 in iOS captures. */
+/**
+ * The `00 00` Orion saw at the start of chunk 0. It is the little-endian
+ * `offset_id` of the first data packet, not part of the file body; kept as an
+ * export for compatibility only.
+ */
 export const INNER_STREAM_PREFIX = Buffer.from([0x00, 0x00]);
 
 /** Default per-chunk payload size for `0x8b` upload framing (~256 bytes). */
 export const DEFAULT_CHUNK_PAYLOAD_SIZE = 256;
+
+/**
+ * Default palette cap for multi-frame `0x8b` streams. Photographic / dithered
+ * GIFs often have 100+ unique colors per 16×16 frame; Ditoo commonly ignores
+ * those oversized uploads while accepting small-palette animations.
+ */
+export const DEFAULT_ANIMATION_MAX_COLORS = 16;
 
 function clampByte(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
@@ -95,6 +108,17 @@ export interface EncodeFrameOptions {
   flags?: number;
   /** Optional shared palette across frames. */
   fixedPalette?: ReadonlyArray<Rgb>;
+  /**
+   * When set (and `fixedPalette` is omitted), reduce unique colors before
+   * packing. Omit for exact palette (unit tests / static-style frames).
+   */
+  maxColors?: number;
+  /**
+   * Reuse the previous frame's palette (requires `fixedPalette`): writes
+   * flags `0x01`, ncolors `0`, no palette bytes — the Divoom app's layout for
+   * every frame after the first.
+   */
+  reusePalette?: boolean;
 }
 
 /** Encode one 16×16 RGB frame as AA-format bytes. */
@@ -114,11 +138,14 @@ export function encodeFrame(
     throw new Error(`flags must fit in 1 byte, got ${flags}`);
   }
 
-  const normalized: Rgb[] = pixels.map(([r, g, b]) => [
+  let normalized: Rgb[] = pixels.map(([r, g, b]) => [
     clampByte(r),
     clampByte(g),
     clampByte(b),
   ]);
+  if (options.maxColors !== undefined && !options.fixedPalette) {
+    normalized = quantizeFrame(normalized, options.maxColors);
+  }
 
   let palette: Rgb[];
   let indices: number[];
@@ -140,19 +167,26 @@ export function encodeFrame(
     ({ palette, indices } = extractPalette(normalized));
   }
 
+  if (options.reusePalette && !options.fixedPalette) {
+    throw new Error("reusePalette requires fixedPalette");
+  }
+  const reuse = options.reusePalette === true;
+
   const bits = bitsPerIndex(palette.length);
   const packed = packIndices(indices, bits);
-  const ncolorsByte = palette.length & 0xff;
-  const paletteBytes = Buffer.alloc(palette.length * 3);
-  for (let i = 0; i < palette.length; i++) {
-    const [r, g, b] = palette[i]!;
-    paletteBytes[i * 3] = r;
-    paletteBytes[i * 3 + 1] = g;
-    paletteBytes[i * 3 + 2] = b;
+  const ncolorsByte = reuse ? 0 : palette.length & 0xff;
+  const paletteBytes = Buffer.alloc(reuse ? 0 : palette.length * 3);
+  if (!reuse) {
+    for (let i = 0; i < palette.length; i++) {
+      const [r, g, b] = palette[i]!;
+      paletteBytes[i * 3] = r;
+      paletteBytes[i * 3 + 1] = g;
+      paletteBytes[i * 3 + 2] = b;
+    }
   }
 
   const body = Buffer.concat([
-    Buffer.from([timeMs & 0xff, (timeMs >> 8) & 0xff, flags, ncolorsByte]),
+    Buffer.from([timeMs & 0xff, (timeMs >> 8) & 0xff, reuse ? 0x01 : flags, ncolorsByte]),
     paletteBytes,
     packed,
   ]);
@@ -170,9 +204,18 @@ export interface EncodeAnimationStreamOptions {
   frameTimeMs?: number | ReadonlyArray<number>;
   flags?: number;
   fixedPalette?: ReadonlyArray<Rgb>;
+  /**
+   * Cap unique colors per frame (default {@link DEFAULT_ANIMATION_MAX_COLORS}).
+   * Pass `0` to disable quantization.
+   */
+  maxColors?: number;
 }
 
-/** Encode frames as one continuous inner stream (`00 00` + concatenated AA frames). */
+/**
+ * Encode frames as one continuous stream of concatenated AA frames (the
+ * `0x8b` file body). With `fixedPalette`, frame 0 carries the palette and
+ * later frames reuse it.
+ */
 export function encodeAnimationStream(
   frames: ReadonlyArray<ReadonlyArray<Rgb>>,
   options: EncodeAnimationStreamOptions = {},
@@ -191,7 +234,12 @@ export function encodeAnimationStream(
     );
   }
 
-  const parts: Buffer[] = [INNER_STREAM_PREFIX];
+  const maxColors =
+    options.maxColors === 0
+      ? undefined
+      : (options.maxColors ?? DEFAULT_ANIMATION_MAX_COLORS);
+
+  const parts: Buffer[] = [];
   for (let i = 0; i < frames.length; i++) {
     const frameOpts: EncodeFrameOptions = { timeMs: times[i]! };
     if (options.flags !== undefined) {
@@ -199,6 +247,9 @@ export function encodeAnimationStream(
     }
     if (options.fixedPalette !== undefined) {
       frameOpts.fixedPalette = options.fixedPalette;
+      frameOpts.reusePalette = i > 0;
+    } else if (maxColors !== undefined) {
+      frameOpts.maxColors = maxColors;
     }
     parts.push(encodeFrame(frames[i]!, frameOpts));
   }

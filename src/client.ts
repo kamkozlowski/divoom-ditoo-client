@@ -17,9 +17,11 @@ import type { ChannelId } from "./constants.js";
 import {
   encodeAnimationStream,
   splitIntoChunks,
+  DEFAULT_ANIMATION_MAX_COLORS,
   DEFAULT_CHUNK_PAYLOAD_SIZE,
 } from "./aa-frame.js";
 import type { Rgb } from "./image.js";
+import { gainFrame, prepareAnimationFrames, quantizeFrame } from "./quantize.js";
 import { NotifyParser, type ParsedNotify } from "./notify.js";
 import { renderScrollingText, renderStaticText, type TextRenderOptions } from "./text.js";
 import { buildFullInitSteps, type InitMode } from "./init.js";
@@ -78,8 +80,21 @@ type NobleModule = typeof import("@abandonware/noble");
 type NoblePeripheral = import("@abandonware/noble").Peripheral;
 type NobleCharacteristic = import("@abandonware/noble").Characteristic;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function normalizeUuid(uuid: string): string {
@@ -521,30 +536,58 @@ export class DitooClient extends EventEmitter {
   }
 
   /**
-   * Upload a multi-frame animation via `0x8b` announce → chunks → commit.
-   * Renders immediately (streamed playback).
+   * Upload a multi-frame animation via `0x8b` start → data packets → trailer.
+   * The panel plays it on its own and keeps looping after disconnect.
    *
    * Flash-persist into a Custom channel slot is **not** documented as decoded
-   * upstream (orionparrott/divoom-protocol open questions) — do not assume the
-   * upload survives power-cycle. Pair with `setStartupChannel(CHANNEL.CUSTOM_*)`
-   * only for boot-channel selection (validated upstream); Custom-slot save
-   * opcodes remain unknown.
+   * upstream — do not assume the upload survives power-cycle.
+   *
+   * @param _slot Kept for API compatibility. The bytes earlier read as a
+   *   "slot" are the low byte of the file size in Divoom's `0x8b` layout.
    */
   async uploadAnimationFromFrames(
-    slot: number,
+    _slot: number,
     frames: ReadonlyArray<ReadonlyArray<Rgb>>,
     options: {
       frameTimeMs?: number | ReadonlyArray<number>;
       interChunkDelayMs?: number;
       commitTrailer?: Uint8Array;
+      /**
+       * Shared palette size across all frames (default 16). Pass `0` to
+       * disable quantization (per-frame exact palettes).
+       */
+      maxColors?: number;
+      /** Brighten dark GIFs before encode (default true). */
+      autoGain?: boolean;
     } = {},
   ): Promise<void> {
     this.assertReady();
-    const streamOpts: { frameTimeMs?: number | ReadonlyArray<number> } = {};
+    const maxColors = options.maxColors ?? DEFAULT_ANIMATION_MAX_COLORS;
+    const prepared =
+      maxColors === 0
+        ? {
+            frames: frames.map((f) =>
+              (options.autoGain !== false ? gainFrame(f) : f).map((c) => [c[0], c[1], c[2]] as Rgb),
+            ),
+            palette: undefined as Rgb[] | undefined,
+          }
+        : prepareAnimationFrames(frames, {
+            maxColors,
+            autoGain: options.autoGain !== false,
+          });
+
+    const streamOpts: {
+      frameTimeMs?: number | ReadonlyArray<number>;
+      fixedPalette?: ReadonlyArray<Rgb>;
+      maxColors?: number;
+    } = { maxColors: 0 };
     if (options.frameTimeMs !== undefined) {
       streamOpts.frameTimeMs = options.frameTimeMs;
     }
-    const stream = encodeAnimationStream(frames, streamOpts);
+    if (prepared.palette !== undefined) {
+      streamOpts.fixedPalette = prepared.palette;
+    }
+    const stream = encodeAnimationStream(prepared.frames, streamOpts);
     const payloads = splitIntoChunks(stream, DEFAULT_CHUNK_PAYLOAD_SIZE);
     if (payloads.length > 255) {
       throw new Error(
@@ -552,7 +595,7 @@ export class DitooClient extends EventEmitter {
       );
     }
     const chunks = payloads.map((payload, idx) =>
-      commands.animationChunk(slot, payloads.length, idx, payload),
+      commands.animationChunk(stream.length, idx, payload),
     );
     const uploadOpts: {
       interChunkDelayMs?: number;
@@ -564,15 +607,17 @@ export class DitooClient extends EventEmitter {
     if (options.commitTrailer !== undefined) {
       uploadOpts.commitTrailer = options.commitTrailer;
     }
-    await this.uploadAnimation(slot, chunks, uploadOpts);
+    await this.uploadAnimation(0, chunks, uploadOpts);
   }
 
   /**
-   * Low-level animation upload from pre-built long-form `0x8b` chunk packets.
-   * Use for replaying captured chunks; prefer `uploadAnimationFromFrames` for generation.
+   * Low-level animation upload from pre-built long-form `0x8b` data packets
+   * (e.g. replayed captures). The file size is read from the first packet.
+   *
+   * @param _slot Kept for API compatibility; unused.
    */
   async uploadAnimation(
-    slot: number,
+    _slot: number,
     chunks: ReadonlyArray<Buffer>,
     options: {
       interChunkDelayMs?: number;
@@ -584,8 +629,10 @@ export class DitooClient extends EventEmitter {
     if (numChunks < 1 || numChunks > 255) {
       throw new Error(`must provide 1..255 chunks, got ${numChunks}`);
     }
+    const fileSize = commands.animationChunkFileSize(chunks[0]!);
     const delay = options.interChunkDelayMs ?? 70;
-    await this.writePacket(commands.animationAnnounce(this.session, slot, numChunks));
+
+    await this.writePacket(commands.animationAnnounce(this.session, fileSize));
     await sleep(delay);
     for (const chunk of chunks) {
       await this.writePacket(chunk);
@@ -593,8 +640,8 @@ export class DitooClient extends EventEmitter {
     }
     await this.writePacket(
       options.commitTrailer !== undefined
-        ? commands.animationCommit(slot, numChunks, options.commitTrailer)
-        : commands.animationCommit(slot, numChunks),
+        ? commands.animationCommit(fileSize, numChunks, options.commitTrailer)
+        : commands.animationCommit(fileSize, numChunks),
     );
   }
 
@@ -609,9 +656,8 @@ export class DitooClient extends EventEmitter {
   /**
    * Scrolling text by rasterizing frames and sending each via `0x44` static image.
    *
-   * Ditoo plays multi-color `0x8b` GIFs reliably, but sparse glyph scroll uploads
-   * often fail to display or knock the panel into its built-in animation cycle.
-   * Frame-by-frame `staticImage` matches the working `text` path.
+   * Sparse glyph `0x8b` uploads often fail on Ditoo or knock the panel into its
+   * built-in animation cycle. Frame-by-frame `staticImage` matches `text`.
    */
   async displayScrollingText(
     text: string,
@@ -636,6 +682,89 @@ export class DitooClient extends EventEmitter {
       // Hold last clear frame a bit longer so the panel does not flash leftovers.
       const hold = i === frames.length - 1 ? Math.max(pace, 300) : pace;
       await sleep(hold);
+    }
+  }
+
+  /**
+   * Play an animation by sending each frame as a `0x44` static image.
+   *
+   * This is the reliable path on DitooPro — streamed `0x8b` uploads often ACK
+   * over BLE but never appear on the panel. Connection must stay open while
+   * frames are pushed (no on-device loop after disconnect).
+   */
+  async playAnimationFrames(
+    frames: ReadonlyArray<ReadonlyArray<Rgb>>,
+    options: {
+      frameTimeMs?: number | ReadonlyArray<number>;
+      /**
+       * How many times to play the sequence. Default `1`.
+       * Use `Infinity` (or omit a finite cap from the CLI) to run until
+       * `signal` aborts.
+       */
+      loops?: number;
+      /** Abort mid-playback (e.g. Ctrl+C). */
+      signal?: AbortSignal;
+      /**
+       * Palette cap per frame (default 16). Pass `0` to disable.
+       */
+      maxColors?: number;
+      /**
+       * Stretch dark frames so the brightest channel hits ~255 (default true).
+       * Photographic GIFs are often too dim for a 16×16 LED panel.
+       */
+      autoGain?: boolean;
+    } = {},
+  ): Promise<void> {
+    this.assertReady();
+    if (frames.length === 0) {
+      throw new Error("animation has no frames");
+    }
+    const loops = options.loops ?? 1;
+    if (!(loops === Number.POSITIVE_INFINITY || (Number.isFinite(loops) && loops >= 1))) {
+      throw new Error(`loops must be >= 1 or Infinity, got ${loops}`);
+    }
+    if (options.signal?.aborted) {
+      return;
+    }
+    const maxColors =
+      options.maxColors === 0
+        ? undefined
+        : (options.maxColors ?? DEFAULT_ANIMATION_MAX_COLORS);
+    const autoGain = options.autoGain !== false;
+
+    const prepared = frames.map((frame) => {
+      let pixels: Rgb[] =
+        maxColors !== undefined ? quantizeFrame(frame, maxColors) : frame.map((c) => [...c] as Rgb);
+      if (autoGain) {
+        pixels = gainFrame(pixels);
+      }
+      return pixels;
+    });
+
+    const times = Array.isArray(options.frameTimeMs)
+      ? [...options.frameTimeMs]
+      : Array.from({ length: prepared.length }, () =>
+          typeof options.frameTimeMs === "number" ? options.frameTimeMs : 100,
+        );
+    if (times.length !== prepared.length) {
+      throw new Error(
+        `frameTimeMs list length ${times.length} != frame count ${prepared.length}`,
+      );
+    }
+
+    const finite = Number.isFinite(loops);
+    const total = finite ? Math.floor(loops) : Number.POSITIVE_INFINITY;
+    for (let loop = 0; loop < total; loop++) {
+      for (let i = 0; i < prepared.length; i++) {
+        if (options.signal?.aborted) {
+          return;
+        }
+        await this.staticImage(prepared[i]!);
+        await sleep(Math.max(40, times[i]!), options.signal);
+        if (options.signal?.aborted) {
+          return;
+        }
+      }
     }
   }
 

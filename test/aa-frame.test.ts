@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  INNER_STREAM_PREFIX,
   bitsPerIndexForTests,
   encodeAnimationStream,
   encodeFrame,
@@ -12,6 +11,7 @@ import {
   ANIMATION_COMMIT_TRAILER,
   animationAnnounce,
   animationChunk,
+  animationChunkFileSize,
   animationCommit,
 } from "../src/commands.ts";
 import { DitooSession } from "../src/session.ts";
@@ -63,36 +63,61 @@ describe("encodeFrame", () => {
 });
 
 describe("animation stream + 0x8b framing", () => {
-  it("prefixes stream with 00 00 and splits without padding", () => {
+  it("starts with the first AA frame and splits without padding", () => {
     const stream = encodeAnimationStream([solid([255, 0, 0]), solid([0, 0, 255])], {
       frameTimeMs: 100,
     });
-    assert.deepEqual([...stream.subarray(0, 2)], [...INNER_STREAM_PREFIX]);
+    assert.equal(stream[0], 0xaa);
     const chunks = splitIntoChunks(stream, 40);
     assert.ok(chunks.length >= 2);
     assert.equal(Buffer.concat(chunks).equals(stream), true);
     assert.ok((chunks.at(-1)?.length ?? 0) <= 40);
   });
 
-  it("builds announce / chunk / commit wire forms", () => {
+  it("reuses the shared palette after the first frame", () => {
+    const palette: Rgb[] = [
+      [255, 0, 0],
+      [0, 0, 255],
+    ];
+    const stream = encodeAnimationStream([solid([255, 0, 0]), solid([0, 0, 255])], {
+      frameTimeMs: 100,
+      fixedPalette: palette,
+    });
+    const first = stream.subarray(0, stream[1]! | (stream[2]! << 8));
+    assert.equal(first[5], 0x00);
+    assert.equal(first[6], 2);
+    const second = stream.subarray(first.length);
+    assert.equal(second[0], 0xaa);
+    assert.equal(second[5], 0x01);
+    assert.equal(second[6], 0);
+    assert.equal(second.length, 7 + 32);
+  });
+
+  it("builds start / data / trailer packets with file size and offset", () => {
     const session = new DitooSession();
     session.bumpToAuthenticated();
-    assert.deepEqual([...payloadOf(animationAnnounce(session, 2, 3))], [
-      0x8b, 0x00, 2, 3, 0x00, 0x00,
+    assert.deepEqual([...payloadOf(animationAnnounce(session, 0x0412))], [
+      0x8b, 0x00, 0x12, 0x04, 0x00, 0x00,
     ]);
 
-    const chunk = animationChunk(2, 3, 1, Buffer.from([0xaa, 0xbb]));
+    const chunk = animationChunk(0x0412, 3, Buffer.from([0xaa, 0xbb]));
     assert.equal(chunk.subarray(0, 4).toString("hex"), "feefaa55");
     assert.deepEqual([...chunk.subarray(6, 8)], [0x00, 0x8b]);
-    assert.deepEqual([...chunk.subarray(8, 13)], [0x01, 2, 3, 0x00, 1]);
-    assert.deepEqual([...chunk.subarray(13, 15)], [0xaa, 0xbb]);
+    assert.deepEqual([...chunk.subarray(8, 15)], [0x01, 0x12, 0x04, 0x00, 0x00, 3, 0x00]);
+    assert.deepEqual([...chunk.subarray(15, 17)], [0xaa, 0xbb]);
+    assert.equal(animationChunkFileSize(chunk), 0x0412);
 
-    const commit = animationCommit(2, 3);
+    const commit = animationCommit(0x0412, 5);
     assert.deepEqual([...commit.subarray(6, 8)], [0x00, 0x8b]);
-    assert.deepEqual([...commit.subarray(8, 14)], [0x01, 2, 3, 0x00, 0x00, 3]);
+    assert.deepEqual([...commit.subarray(8, 14)], [0x01, 0x12, 0x04, 0x00, 0x00, 5]);
     assert.deepEqual(
       [...commit.subarray(14, commit.length - 2)],
       [...ANIMATION_COMMIT_TRAILER],
     );
+  });
+
+  it("matches the old single-chunk wire bytes apart from the size field", () => {
+    const chunk = animationChunk(184, 0, Buffer.from([0xaa]));
+    assert.deepEqual([...chunk.subarray(8, 16)], [0x01, 184, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa]);
   });
 });

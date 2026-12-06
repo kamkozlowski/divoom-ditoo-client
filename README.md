@@ -10,7 +10,7 @@ MIT licensed. Independent reverse-engineering — not affiliated with Divoom.
 npm install
 npm run build
 ```
-
++3
 On macOS, grant **Bluetooth** permission to the process that runs Node (Terminal, iTerm, VS Code, etc.).
 
 ## Quick start
@@ -31,7 +31,10 @@ await client.setBrightness(40);
 await client.staticImage(solidFrame(255, 0, 128)); // 16×16 magenta
 await client.staticImage(frameFromPng("./icon.png")); // PNG → 16×16
 const anim = framesFromGif("./clip.gif");
+// On-device loop after upload (0x8b) — preferred when the panel accepts it:
 await client.uploadAnimationFromFrames(0, anim.frames, { frameTimeMs: anim.frameTimeMs });
+// Fallback if the panel stays blank: push frames live via 0x44 until stopped:
+// await client.playAnimationFrames(anim.frames, { frameTimeMs: anim.frameTimeMs, loops: Infinity });
 await client.displayText("HI");                    // rasterized → 0x44
 await client.disconnect();
 ```
@@ -72,7 +75,7 @@ npx ditoo raw 0x37 --data 00 --query
 - Connect commands stop the BLE scan as soon as a device is found (`stopOnFirst`); `list` still waits the full `--timeout`
 - `connect` reuses the peripheral from `discover` (no second scan). Minimal init still pauses ~1s after SetUTC (protocol)
 - PNG / JPEG / GIF frames are nearest-neighbor scaled to 16×16; WebP not supported (convert to PNG)
-- `anim` accepts a `.gif` or a directory of PNGs (streamed `0x8b` playback). If nothing plays, retry with `--init full`
+- `anim` uploads a `.gif` / PNG directory via `0x8b` (loops on-device after the CLI exits). Frames share one ≤16-color palette. If the panel stays blank, fallback: `--live` (0x44 until Ctrl+C). Raise `--brightness` for dark GIFs.
 - Stock control opcodes follow [futpib rust](https://github.com/futpib/divoom-ditoo-pro-controller/tree/rust) (BLE only; no USB/Lua/video)
 
 Examples (smoke scripts, after `npm run build`):

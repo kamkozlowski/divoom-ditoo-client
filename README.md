@@ -1,14 +1,8 @@
-# divoom-ditoo-client
+# Divoom ditoo client
 
 Node/TypeScript **BLE** client for [Divoom Ditoo](https://www.divoom.com/) (and related modern Divoom panels) on **macOS**.
 
 MIT licensed. Independent reverse-engineering — not affiliated with Divoom.
-
-## Why BLE?
-
-Ditoo units are dual-mode: Classic RFCOMM (`*-Audio`) and BLE GATT (`*-Light`). Classic SPP works on Linux but is awkward from Node on macOS (no BlueZ-style RFCOMM). This package uses **`@abandonware/noble`** → CoreBluetooth.
-
-See [`PROTOCOL.md`](./PROTOCOL.md) and `CLASSIC_LIMITATIONS` in the API for details.
 
 ## Install
 
@@ -95,40 +89,7 @@ Examples (smoke scripts, after `npm run build`):
 - `node examples/alarm.mjs` — enable then disable a sample alarm
 - `node examples/init-full.mjs` — full iOS-verbatim init
 
-## What works today
 
-| Feature | Status |
-| --- | --- |
-| BLE discover (name / service hints) | Implemented |
-| Connect + notify subscribe | Implemented |
-| SetUTC handshake + seq keystone (`0x01XX`) | Implemented |
-| Minimal init (futpib / Ditoo default) | Implemented |
-| Full ~30-command iOS init (`initMode: "full"`) | Implemented (Orion order + font blob; unit-tested) |
-| Brightness (`0x74`) | Implemented (protocol + unit fixtures; hardware TBD in this repo) |
-| Volume / play / pause / keyboard backlight | Implemented (futpib opcodes; CLI) |
-| Clock face / datetime / language / display modes / alarm | Implemented (futpib; CLI) |
-| Lighting / clock channel / startup channel / play slot | Packet builders + client methods |
-| Static image (`0x44` + `bd 31` / `9f` preamble) | Implemented (Orion protocol; unit-tested) |
-| PNG / JPEG / GIF → 16×16 (`frameFromImage` + CLI) | Implemented (WebP → convert to PNG) |
-| GIF / PNG-sequence → animation (`framesFromGif` / `ditoo anim`) | Implemented (streamed `0x8b`; unit-tested) |
-| Animation upload (`0x8b` announce / chunks / commit + AA frames) | Implemented (**streamed playback**; unit-tested) |
-| Persistent boot channel (`0x8a`) | Implemented (Orion-validated opcode; not hardware-smoked here) |
-| Text display | Rasterize → image/animation (CLI `text` / `scroll`) |
-| Raw opcode send / query | Implemented (`ditoo raw`) |
-| Notify/response parser (`0x33`, `0x46`, …) | Implemented |
-| Packet CRC / envelope fixtures | Unit-tested against futpib / Orion fixtures |
-| Classic RFCOMM transport | **Not** implemented (documented only) |
-| Flash-persist upload → Custom slot | **Not** implemented — open decode upstream (see below) |
-| Hardware smoke on physical Ditoo | **Still missing** |
-
-### Custom slots (what is / isn’t sourced)
-
-- **Yes:** `setStartupChannel(CHANNEL.CUSTOM_1|2|3)` — persistent boot channel selection.
-- **Yes:** `uploadAnimation*` — streamed playback while connected.
-- **No (open upstream):** opcodes that flash-save an upload into a Custom slot across
-  power-cycle, and Custom-channel slot select (Signal `playSlot` ≠ Custom). Cited in
-  [orionparrott/divoom-protocol open questions](https://github.com/orionparrott/divoom-protocol#open-questions).
-  This package does **not** invent those opcodes.
 
 ## Scripts
 

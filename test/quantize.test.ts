@@ -37,7 +37,7 @@ describe("quantizeFrame", () => {
 
 describe("encodeAnimationStream palette cap", () => {
   it("shrinks dithered GIF streams so Ditoo-sized uploads stay small", () => {
-    const gifPath = join(root, "examples/whatsapp-pulse.gif");
+    const gifPath = join(root, "examples/test-pulse.gif");
     const { frames, frameTimeMs } = framesFromGif(gifPath);
     assert.ok(uniqueCount(frames[0]!) > DEFAULT_ANIMATION_MAX_COLORS);
 
@@ -51,7 +51,7 @@ describe("encodeAnimationStream palette cap", () => {
 
 describe("prepareAnimationFrames", () => {
   it("builds one shared palette across frames", () => {
-    const gifPath = join(root, "examples/whatsapp-pulse.gif");
+    const gifPath = join(root, "examples/test-pulse.gif");
     const { frames } = framesFromGif(gifPath);
     const prepared = prepareAnimationFrames(frames, { maxColors: 16 });
     assert.ok(prepared.palette.length <= 16);

@@ -654,10 +654,11 @@ export class DitooClient extends EventEmitter {
   }
 
   /**
-   * Scrolling text by rasterizing frames and sending each via `0x44` static image.
+   * Scrolling text: rasterize the scroll frames and upload them as one `0x8b`
+   * animation, so the panel loops it on its own after disconnect.
    *
-   * Sparse glyph `0x8b` uploads often fail on Ditoo or knock the panel into its
-   * built-in animation cycle. Frame-by-frame `staticImage` matches `text`.
+   * With `live: true`, frames are instead pushed one by one via `0x44` while
+   * the connection stays open (plays once).
    */
   async displayScrollingText(
     text: string,
@@ -667,14 +668,27 @@ export class DitooClient extends EventEmitter {
       y?: number;
       frameTimeMs?: number;
       tailPadding?: number;
-      /** Kept for API compatibility; unused (0x44 path, not 0x8b slot). */
+      /** Kept for API compatibility; unused. */
       slot?: number;
       interChunkDelayMs?: number;
+      /** Push frames via `0x44` instead of uploading (default false). */
+      live?: boolean;
     } = {},
   ): Promise<void> {
     const { frames, frameTimeMs } = renderScrollingText(text, options);
     if (frames.length === 0) {
       throw new Error("scrolling text produced no frames");
+    }
+    if (!options.live) {
+      const uploadOpts: { frameTimeMs: number; autoGain: boolean; interChunkDelayMs?: number } = {
+        frameTimeMs,
+        autoGain: false,
+      };
+      if (options.interChunkDelayMs !== undefined) {
+        uploadOpts.interChunkDelayMs = options.interChunkDelayMs;
+      }
+      await this.uploadAnimationFromFrames(0, frames, uploadOpts);
+      return;
     }
     const pace = Math.max(40, options.interChunkDelayMs ?? frameTimeMs);
     for (let i = 0; i < frames.length; i++) {

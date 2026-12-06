@@ -76,6 +76,7 @@ npx ditoo raw 0x37 --data 00 --query
 - `connect` reuses the peripheral from `discover` (no second scan). Minimal init still pauses ~1s after SetUTC (protocol)
 - PNG / JPEG / GIF frames are nearest-neighbor scaled to 16×16; WebP not supported (convert to PNG)
 - `anim` uploads a `.gif` / PNG directory via `0x8b` (loops on-device after the CLI exits). Frames share one ≤16-color palette. If the panel stays blank, fallback: `--live` (0x44 until Ctrl+C). Raise `--brightness` for dark GIFs.
+- `scroll` uploads the rasterized scroll as one `0x8b` animation (loops on-device). `--live` pushes frames via `0x44` once instead.
 - Stock control opcodes follow [futpib rust](https://github.com/futpib/divoom-ditoo-pro-controller/tree/rust) (BLE only; no USB/Lua/video)
 
 Examples (smoke scripts, after `npm run build`):

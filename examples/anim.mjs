@@ -2,7 +2,7 @@
  * Upload a GIF as a streamed 0x8b animation (should loop on-device after disconnect).
  *
  *   npm run build && node examples/anim.mjs
- *   GIF=examples/whatsapp-pulse.gif node examples/anim.mjs
+ *   GIF=examples/test-pulse.gif node examples/anim.mjs
  *
  * If the panel stays blank, use CLI: npx ditoo anim <gif> --live
  */

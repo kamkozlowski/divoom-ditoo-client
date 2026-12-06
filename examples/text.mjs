@@ -1,5 +1,5 @@
 /**
- * Static + scrolling text (rasterized 3×5 glyphs → 0x44 frames).
+ * Static text (0x44 frame) + scrolling text (one 0x8b upload, loops on-device).
  *
  *   npm run build && node examples/text.mjs
  */
@@ -22,7 +22,7 @@ await client.displayText("HI", { fg: [255, 255, 255], bg: [0, 40, 80] });
 console.log("Static text sent — waiting 1.5s…");
 await new Promise((r) => setTimeout(r, 1500));
 
-console.log("Scrolling “HELLO” (frame-by-frame; takes a few seconds)…");
+console.log("Uploading scrolling “HELLO”…");
 await client.displayScrollingText("HELLO", {
   fg: [255, 220, 0],
   bg: [0, 20, 40],

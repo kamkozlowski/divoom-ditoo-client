@@ -158,7 +158,7 @@ export interface ScrollingTextOptions extends TextRenderOptions {
 }
 
 /**
- * Build scrolling frames for `displayScrollingText` (sent frame-by-frame via `0x44`).
+ * Build scrolling frames for `displayScrollingText` (uploaded as one `0x8b` animation).
  * Each frame shifts the glyph band one pixel left.
  */
 export function renderScrollingText(

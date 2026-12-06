@@ -81,7 +81,9 @@ function printUsage(): void {
   ditoo mode light <0-6> [--color R,G,B] [--brightness N] [common]
   ditoo mode hot | special <n> | music <n> [common]
   ditoo alarm on|off --time HH:MM [--index N] [--repeat N] [--mode N] [--trigger N] [--frequency N] [--volume N] [common]
-  ditoo text <string> | scroll <string> [common]
+  ditoo text <string> [common]
+  ditoo scroll <string> [--live] [common]
+                         (default: 0x8b upload, loops on-device; --live pushes frames once)
   ditoo raw <opcode> [--data hex] [--query] [common]
 
 Common options:
@@ -582,8 +584,13 @@ async function main(): Promise<void> {
         console.log("Sent static text.");
         break;
       case "scroll":
-        await client.displayScrollingText(parsed.text);
-        console.log("Sent scrolling text.");
+        if (parsed.opts.live) {
+          await client.displayScrollingText(parsed.text, { live: true });
+          console.log("Played scrolling text (0x44, once).");
+        } else {
+          await client.displayScrollingText(parsed.text);
+          console.log("Uploaded scrolling text (0x8b — loops on-device).");
+        }
         break;
       case "raw": {
         const data = parsed.opts.dataHex ? parseHexData(parsed.opts.dataHex) : [];
